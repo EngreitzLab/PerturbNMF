@@ -41,6 +41,7 @@ from Stage3_Interpretation.B_Summarization.src import (
     Compile_Explained_variance,
     Compile_Target_Summary_sheet,
     Compile_Summary_sheet,
+    load_motif_table,
     add_specificity_scores_file,
     check_program_name_match,
 )
@@ -230,6 +231,37 @@ def main():
         help="Gene-list column in trait enrichment file. Default: Genes",
     )
     parser.add_argument(
+        "--motif_enrichment_path",
+        type=str,
+        default=None,
+        help="Motif enrichment table from run_motif_enrichment.py, used for the "
+        "'Total / Top N Enriched Enhancer/Promoter Motifs family' Summary columns. "
+        "Default: {out_dir}/{run_name}/Evaluation/{K}_{thresh}/{K}_motif_enrichment.txt "
+        "(columns left empty if the file does not exist).",
+    )
+    parser.add_argument(
+        "--candidate_tfs_path",
+        type=str,
+        default=None,
+        help="Candidate-TF table from run_motif_enrichment.py, written as the "
+        "'Candidate TFs' sheet. Default: {out_dir}/{run_name}/Evaluation/"
+        "{K}_{thresh}/{K}_candidate_tfs.txt (sheet skipped if missing).",
+    )
+    parser.add_argument(
+        "--top_n_motifs",
+        type=int,
+        default=5,
+        help="Number of motif families per program per element type (enhancer / "
+        "promoter) in the Summary sheet. Default: 5",
+    )
+    parser.add_argument(
+        "--motif_fdr",
+        type=float,
+        default=0.05,
+        help="A motif counts as enriched when fdr <= this and enrichment > 1 "
+        "(same 0.05 cutoff as 'Total Enriched GO Terms'). Default: 0.05",
+    )
+    parser.add_argument(
         "--Perturbation_Sample_key",
         type=str,
         default="Sample",
@@ -245,6 +277,10 @@ def main():
     eval_base = f"{args.out_dir}/{args.run_name}/Evaluation/{args.K}_{thresh_str}"
     if args.save_path is None:
         args.save_path = f"{args.out_dir}/{args.run_name}/Interpretation/Summary_table/{args.K}_{thresh_str}"
+    if args.motif_enrichment_path is None:
+        args.motif_enrichment_path = f"{eval_base}/{args.K}_motif_enrichment.txt"
+    if args.candidate_tfs_path is None:
+        args.candidate_tfs_path = f"{eval_base}/{args.K}_candidate_tfs.txt"
     if args.mdata_path is None:
         args.mdata_path = f"{args.out_dir}/{args.run_name}/Inference/adata/cNMF_{args.K}_{thresh_str}.h5mu"
 
@@ -413,6 +449,19 @@ def main():
         )
         df_Target_Summary = None
 
+    # ── Motif enrichment / candidate TFs (Stage 2 run_motif_enrichment.py) ──
+    df_motif_enrichment = load_motif_table(args.motif_enrichment_path)
+    if df_motif_enrichment is None:
+        print(
+            f"No motif enrichment file at {args.motif_enrichment_path}: "
+            "motif family columns will be empty."
+        )
+    else:
+        print(f"Load motif enrichment: {args.motif_enrichment_path}")
+    df_candidate_tfs = load_motif_table(args.candidate_tfs_path)
+    if df_candidate_tfs is not None:
+        print(f"Load candidate TFs: {args.candidate_tfs_path}")
+
     # ── Program Summary ──
     df_Summary = Compile_Summary_sheet(
         mdata,
@@ -428,6 +477,9 @@ def main():
         non_tagerting_key=args.non_targeting_key,
         effect_size=args.effect_size,
         adjusted_pval_key=args.adjusted_pval_key,
+        df_motif_enrichment=df_motif_enrichment,
+        top_n_motifs=args.top_n_motifs,
+        motif_fdr=args.motif_fdr,
     )
 
     # ── Save key DataFrames as separate TSV files ──
@@ -493,6 +545,8 @@ def main():
             df_GO.to_excel(writer, sheet_name="GO Term Enrichment", index=True)
         if df_Geneset is not None:
             df_Geneset.to_excel(writer, sheet_name="Geneset Enrichment", index=True)
+        if df_candidate_tfs is not None:
+            df_candidate_tfs.to_excel(writer, sheet_name="Candidate TFs", index=False)
 
     print(f"Done. Saved to {excel_path}")
     print("Pipeline finished.")

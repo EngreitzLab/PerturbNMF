@@ -77,6 +77,10 @@ python3 "${PIPELINE_ROOT}/src/Stage3_Interpretation/B_Summarization/Slurm_Versio
         # --Geneset_Term_key "Term" --Geneset_Genes_key "Genes" \
         # --Trait_Term_key "Term" --Trait_Genes_key "Genes" \
         # --Perturbation_Sample_key "Sample"
+        # Motif family columns (defaults: Evaluation/{K}_{thresh}/{K}_motif_enrichment.txt
+        # and {K}_candidate_tfs.txt for the "Candidate TFs" sheet):
+        # --motif_enrichment_path "/path/to/50_motif_enrichment.txt" --top_n_motifs 5 --motif_fdr 0.05 \
+        # --candidate_tfs_path "/path/to/50_candidate_tfs.txt"
 
 
 # Calculate and print elapsed time at the end

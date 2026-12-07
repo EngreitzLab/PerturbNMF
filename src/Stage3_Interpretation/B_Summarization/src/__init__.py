@@ -10,6 +10,8 @@ from .Compile_excel_sheet import (
     Compile_Explained_variance,
     Compile_Target_Summary_sheet,
     Compile_Summary_sheet,
+    load_motif_table,
+    get_top_motif_families,
     load_simple_sheets,
     add_specificity_scores_file,
     check_program_name_match,

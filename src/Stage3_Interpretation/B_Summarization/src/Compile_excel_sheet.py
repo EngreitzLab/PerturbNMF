@@ -1,4 +1,5 @@
 import pandas as pd
+import re
 import muon as mu
 from scipy import sparse
 import sys
@@ -750,8 +751,9 @@ def compute_kd_efficiency(
     nt_idx = np.where(guide_targets == control_target_name)[0]
     control_mask = np.array(ga[:, nt_idx].sum(axis=1)).flatten() > 0
 
-    # Perturbation targets (including control for self-referencing KD)
-    targets = [t for t in guide_targets if t in gene_to_idx]
+    # Perturbation targets (including control for self-referencing KD).
+    # guide_targets has one entry per guide, so de-duplicate (order preserved).
+    targets = list(dict.fromkeys(t for t in guide_targets if t in gene_to_idx))
 
     conditions = mdata[data_key].obs[categorical_key].unique()
 
@@ -759,8 +761,22 @@ def compute_kd_efficiency(
     if sparse.issparse(X):
         row_sums = np.array(X.sum(axis=1)).flatten()
     else:
-        row_sums = X.sum(axis=1)
+        row_sums = np.asarray(X.sum(axis=1)).flatten()
     row_sums[row_sums == 0] = 1
+
+    # Pull all target-gene columns in one pass, column-major for fast per-target access
+    target_cols = [gene_to_idx[t] for t in targets]
+    if sparse.issparse(X):
+        X_t = sparse.csc_matrix(X[:, target_cols])
+    else:
+        X_t = np.asarray(X[:, target_cols])
+    target_pos = {t: j for j, t in enumerate(targets)}
+
+    # Guide-assignment columns grouped by target; column-major for fast slicing
+    ga_c = sparse.csc_matrix(ga) if sparse.issparse(ga) else np.asarray(ga)
+    guide_idx_by_target = (
+        pd.Series(np.arange(len(guide_targets))).groupby(np.asarray(guide_targets)).apply(np.asarray).to_dict()
+    )
 
     results = {}
     for condition in conditions:
@@ -768,13 +784,13 @@ def compute_kd_efficiency(
         kd_vals = {}
 
         for target in targets:
-            gene_idx = gene_to_idx[target]
+            j = target_pos[target]
 
             # Extract normalized expression for this gene
-            if sparse.issparse(X):
-                gene_expr = np.array(X[:, gene_idx].todense()).flatten()
+            if sparse.issparse(X_t):
+                gene_expr = X_t[:, j].toarray().flatten()
             else:
-                gene_expr = np.asarray(X[:, gene_idx]).flatten()
+                gene_expr = X_t[:, j].flatten()
             gene_expr_norm = (gene_expr / row_sums) * 1e4
 
             # Control cells in this condition
@@ -783,9 +799,9 @@ def compute_kd_efficiency(
             ctrl_mean = np.mean(ctrl_expr) if ctrl_mask.sum() > 0 else 0
 
             # Perturbed cells in this condition
-            target_idx = np.where(guide_targets == target)[0]
+            target_idx = guide_idx_by_target[target]
             pert_mask = (
-                np.array(ga[:, target_idx].sum(axis=1)).flatten() > 0
+                np.array(ga_c[:, target_idx].sum(axis=1)).flatten() > 0
             ) & cond_mask
             pert_expr = gene_expr_norm[pert_mask]
             pert_mean = np.mean(pert_expr) if pert_mask.sum() > 0 else np.nan
@@ -1078,6 +1094,9 @@ def simple_Summary_cols(
     non_tagerting_key=None,
     effect_size="log2FC",
     adjusted_pval_key="Adjusted P-value",
+    df_motif_enrichment=None,
+    top_n_motifs=5,
+    motif_fdr=0.05,
 ):
 
     programs = list(df.index)  # use actual program indices from df, not range(k)
@@ -1193,9 +1212,14 @@ def simple_Summary_cols(
             # Fix #4: Typo FRD -> FDR
             df[f"Top 5 specific regulators (FDR<0.1) {condition}"] = col
 
-    # Fix #1: Use len(programs) instead of k
-    df["Total Enriched Enhancer Motifs"] = [""] * len(programs)
-    df["Total Enriched Promoter Motifs"] = [""] * len(programs)
+    # motif families per program (enhancer / promoter) from {K}_motif_enrichment.txt
+    # count = 0 for programs with no significant motif; "" when no table was given
+    count_default = "" if df_motif_enrichment is None else 0
+    for col, motif_map in get_top_motif_families(
+        df_motif_enrichment, top_n_motifs, fdr_thresh=motif_fdr
+    ).items():
+        default = count_default if col.startswith("Total Enriched") else ""
+        df[col] = [motif_map.get(str(p), default) for p in programs]
 
     # create top gene summary col
     if df_Program_loading is not None:
@@ -1209,6 +1233,90 @@ def simple_Summary_cols(
     # create explained variance summary col
     if df_Explained_Variance is not None:
         df["variance_explained"] = df_Explained_Variance["VarianceExplained"]
+
+
+MOTIF_ELEMENTS = ["enhancer", "promoter"]
+
+
+# minimum `enrichment` for a motif to count as enriched, per Stage 2 motif method
+# (same as Stage2 motif_enrichment.SIGNIFICANCE_MIN_ENRICHMENT)
+MOTIF_MIN_ENRICHMENT = {"ttest": 1.0, "correlation": 0.0}
+
+
+def load_motif_table(path):
+    """Read a run_motif_enrichment.py table ({K}_motif_enrichment.txt or
+    {K}_candidate_tfs.txt); None if path is None/missing.
+
+    The motif method (``ttest`` / ``correlation``) is read from the sibling
+    ``{K}_motif_enrichment_config.yml`` and stored in ``df.attrs["motif_method"]``
+    (default ``ttest`` if the config is missing).
+    """
+    if path is None or not os.path.exists(path):
+        return None
+    df = pd.read_csv(path, sep="\t")
+    method = "ttest"
+    cfg = re.sub(r"_(motif_enrichment|candidate_tfs)\.txt$", "_motif_enrichment_config.yml", path)
+    if cfg != path and os.path.exists(cfg):
+        import yaml
+
+        with open(cfg) as f:
+            method = (yaml.safe_load(f) or {}).get("arguments", {}).get(
+                "motif_method", "ttest"
+            )
+    df.attrs["motif_method"] = method
+    return df
+
+
+def get_top_motif_families(df_motif_enrichment, top_n=5, fdr_thresh=0.05):
+    """Significantly enriched motif families per program for each element type.
+
+    Input is ``{K}_motif_enrichment.txt`` (all tested motifs). A motif counts as
+    enriched when ``fdr <= fdr_thresh`` (same rule as "Total Enriched GO Terms")
+    and ``enrichment > 1`` (fold-change of mean motif count, program vs
+    background genes: over-represented, not depleted; ``> 0`` for the
+    correlation method, whose ``enrichment`` is a correlation coefficient). Two columns per
+    element type (enhancer / promoter):
+      ``Total Enriched {El} Motifs family``: number of distinct enriched
+      ``motif_family`` values in the program;
+      ``Top {N} Enriched {El} Motifs family``: the top-N enriched families,
+      ranked by ``fdr`` (ascending) then ``enrichment`` (descending), each family
+      listed once at the rank of its best motif.
+    Falls back to ``tf`` (motif name) when there is no ``motif_family`` column.
+    Returns ``{column_name: {program_id(str): value}}``; columns are always
+    returned (empty maps when no table is given).
+    """
+    count_name = "Total Enriched {} Motifs family"
+    top_name = f"Top {top_n} Enriched {{}} Motifs family"
+    cols = {
+        n.format(el.capitalize()): {}
+        for n in (count_name, top_name)
+        for el in MOTIF_ELEMENTS
+    }
+    if df_motif_enrichment is None or len(df_motif_enrichment) == 0:
+        return cols
+
+    fam_col = "motif_family" if "motif_family" in df_motif_enrichment.columns else "tf"
+    d = df_motif_enrichment.dropna(subset=[fam_col])
+    # ttest: enrichment = fold-change (mean program / mean background motif
+    # count), enriched if > 1; correlation: enrichment = correlation coefficient,
+    # enriched if > 0. Method comes from load_motif_table (config yml).
+    method = df_motif_enrichment.attrs.get("motif_method", "ttest")
+    min_enr = MOTIF_MIN_ENRICHMENT.get(method, 1.0)
+    d = d[(d["fdr"] <= fdr_thresh) & (d["enrichment"] > min_enr)].sort_values(
+        ["fdr", "enrichment"], ascending=[True, False]
+    )
+    for el in MOTIF_ELEMENTS:
+        counts = cols[count_name.format(el.capitalize())]
+        tops = cols[top_name.format(el.capitalize())]
+        sub = d[d["element_type"].astype(str).str.lower() == el]
+        for prog, g in sub.groupby("program", sort=False):
+            # program labels may be 12, "12", "Program_12", "K60_12" -> "12"
+            m = re.search(r"(\d+)\s*$", str(prog))
+            key = m.group(1) if m else str(prog)
+            fams = list(dict.fromkeys(g[fam_col].astype(str)))
+            counts[key] = len(fams)
+            tops[key] = ";".join(fams[:top_n])
+    return cols
 
 
 # make the program info in summary sheet
@@ -1305,6 +1413,9 @@ def Compile_Summary_sheet(
     non_tagerting_key=None,
     effect_size="log2FC",
     adjusted_pval_key="Adjusted P-value",
+    df_motif_enrichment=None,
+    top_n_motifs=5,
+    motif_fdr=0.05,
 ):
 
     print("complie summary sheet")
@@ -1335,6 +1446,9 @@ def Compile_Summary_sheet(
         non_tagerting_key=non_tagerting_key,
         effect_size=effect_size,
         adjusted_pval_key=adjusted_pval_key,
+        df_motif_enrichment=df_motif_enrichment,
+        top_n_motifs=top_n_motifs,
+        motif_fdr=motif_fdr,
     )
     df_cell_info_cols = get_program_info_Summary_cols(mdata, categorical_key)
     df_top_terms = get_top_terms_Summary_cols(
