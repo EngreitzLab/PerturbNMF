@@ -12,6 +12,8 @@ Select matched cells (perturbed vs unperturbed) using propensity score matching:
 logit(πc) = log(Pr(Tc = 1|Xc) / (1 - Pr(Tc = 1|Xc))) = γ⊤Xc
 ```
 
+By default every cell with any guide (other than the tested gene's cells) is an eligible control. `--control_cells_file <barcodes.txt>` restricts the control pool to the listed cells (plus each tested gene's own treated cells), e.g. the non-targeting cells of a low-MOI screen, where every cell carries some perturbation.
+
 ### 2. Program Score Transformation
 Apply log transformation with adaptive pseudocount to program scores:
 

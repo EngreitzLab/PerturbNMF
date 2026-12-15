@@ -6,6 +6,7 @@ Generates visual QC plots after inference completes:
 2. K-selection plot (stability vs error across K values)
 3. Program usage heatmap (cells x programs, grouped by batch)
 4. Loading distribution violin plots (per program)
+5. Density threshold (replicate spectra surviving each local density cutoff)
 
 Usage:
     from plot_diagnostics import generate_all_plots
@@ -342,6 +343,143 @@ def collect_clustering_plots(run_dir, run_name, K_list, sel_thresh_list, output_
 
 
 # ---------------------------------------------------------------------------
+# 7. Density threshold: replicate spectra surviving each local density cutoff
+# ---------------------------------------------------------------------------
+
+
+def _load_local_density(run_dir, run_name, k):
+    """Load the per-replicate local density cached by cNMF consensus().
+
+    Returns a 1-D array (one value per replicate spectrum), or None if the
+    cache does not exist.
+    """
+    path = os.path.join(
+        run_dir,
+        run_name,
+        "cnmf_tmp",
+        f"{run_name}.local_density_cache.k_{k}.merged.df.npz",
+    )
+    if not os.path.exists(path):
+        logger.warning(f"Local density cache not found: {path}")
+        return None
+    with np.load(path, allow_pickle=True) as npz:
+        return np.asarray(npz["data"], dtype=float).ravel()
+
+
+def plot_density_threshold(
+    run_dir,
+    run_name,
+    k,
+    output_path,
+    density_thresholds=(0.2, 0.4, 0.6, 0.8, 1.0),
+    selected_dt=None,
+):
+    """Stacked bars of surviving vs filtered replicate spectra per density
+    threshold, with a % survived line below.
+
+    A replicate survives when its local density is < dt, matching the filter
+    in cNMF consensus(). Saves <output_path> (pdf), a .png, and a .csv of the
+    counts. Returns the stats DataFrame, or None if the cache is missing.
+
+    Args:
+        run_dir: Base output directory (contains run_name/ subdirectory).
+        run_name: Name of the cNMF run.
+        k: Number of components.
+        output_path: Path of the PDF; the .png and .csv share its stem.
+        density_thresholds: Thresholds shown on the x-axis.
+        selected_dt: Threshold(s) marked with a red dashed line.
+    """
+    ld = _load_local_density(run_dir, run_name, k)
+    if ld is None:
+        return None
+
+    dts = np.array(sorted(float(d) for d in density_thresholds))
+    n_total = len(ld)
+    n_survived = np.array([(ld < d).sum() for d in dts])
+    stats = pd.DataFrame(
+        {
+            "density_threshold": dts,
+            "n_total": n_total,
+            "n_survived": n_survived,
+            "pct_survived": 100.0 * n_survived / n_total,
+        }
+    )
+
+    if selected_dt is None:
+        selected_dt = []
+    elif np.isscalar(selected_dt):
+        selected_dt = [selected_dt]
+
+    from matplotlib import font_manager
+
+    installed = {f.name for f in font_manager.fontManager.ttflist}
+    family = [f for f in ("Arial", "Helvetica") if f in installed] + ["DejaVu Sans"]
+    rc = {
+        "font.family": "sans-serif",
+        "font.sans-serif": family,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "svg.fonttype": "none",
+        "axes.linewidth": 0.8,
+        "xtick.major.width": 0.8,
+        "ytick.major.width": 0.8,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+    }
+
+    with plt.rc_context(rc):
+        fig, (ax_top, ax_bot) = plt.subplots(
+            2,
+            1,
+            figsize=(2.4, 3.2),
+            sharex=True,
+            gridspec_kw={"height_ratios": [2.3, 1], "hspace": 0.12},
+        )
+        spacing = np.min(np.diff(dts)) if len(dts) > 1 else 0.2
+        width = 0.7 * spacing
+
+        ax_top.bar(dts, n_survived, width=width, color="#4D4D4D", label="survived")
+        ax_top.bar(
+            dts,
+            n_total - n_survived,
+            width=width,
+            bottom=n_survived,
+            color="#C8C8C8",
+            label="filtered",
+        )
+        ax_top.set_ylabel("# programs", fontsize=11)
+        ax_top.set_title("Density threshold", fontsize=11, fontweight="bold", pad=10)
+        ax_top.tick_params(axis="x", length=0)
+        ax_top.tick_params(axis="y", labelsize=8)
+        ax_top.set_ylim(0, n_total * 1.02)
+
+        ax_bot.plot(
+            dts, stats["pct_survived"], "-o", color="black", lw=1.2, ms=4, zorder=3
+        )
+        for d in selected_dt:
+            if dts.min() - spacing / 2 <= d <= dts.max() + spacing / 2:
+                ax_bot.axvline(d, color="#B22222", ls="--", lw=1.5, zorder=2)
+        ax_bot.set_ylim(0, 105)
+        ax_bot.set_yticks([0, 100])
+        ax_bot.set_ylabel("% survived", fontsize=8)
+        ax_bot.set_xlabel("Local density threshold", fontsize=10)
+        ax_bot.set_xticks(dts)
+        ax_bot.set_xticklabels([f"{d:g}" for d in dts])
+        ax_bot.tick_params(labelsize=9)
+        ax_bot.set_xlim(dts.min() - spacing * 0.75, dts.max() + spacing * 0.75)
+        fig.align_ylabels([ax_top, ax_bot])
+
+        stem = os.path.splitext(output_path)[0]
+        fig.savefig(stem + ".pdf", bbox_inches="tight")
+        fig.savefig(stem + ".png", dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+    stats.to_csv(stem + ".csv", index=False)
+    logger.info(f"Saved: {stem}.pdf")
+    return stats
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
@@ -380,6 +518,19 @@ def generate_all_plots(
 
     # Collect consensus clustering plots
     collect_clustering_plots(run_dir, run_name, K_list, sel_thresh_list, plots_dir)
+
+    # Density threshold plot per K (marks the filtering thresholds actually used)
+    for k in K_list:
+        try:
+            plot_density_threshold(
+                run_dir,
+                run_name,
+                k,
+                os.path.join(plots_dir, f"density_threshold_k{k}.pdf"),
+                selected_dt=[t for t in sel_thresh_list if float(t) < 2.0],
+            )
+        except Exception as e:
+            logger.warning(f"Density threshold plot failed for k={k}: {e}")
 
     # Per K x threshold plots
     for k in K_list:

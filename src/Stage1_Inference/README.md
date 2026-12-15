@@ -97,7 +97,7 @@ After a successful run (regardless of which pipeline), the on-disk layout is:
     ├── Inference.usages.k_{K}.dt_{thresh}.consensus.txt
     ├── loading/                           ← per-K sparse loading matrices
     ├── prog_data/                         ← per-K program-level summaries
-    ├── diagnosis_plots/                   ← elbow curves, usage heatmaps, loading violins (if run_diagnostic_plots)
+    ├── diagnosis_plots/                   ← elbow curves, usage heatmaps, loading violins, density threshold (if run_diagnostic_plots)
     ├── Annotation/{K}_{thresh}.xlsx       ← top-N gene annotations per program
     └── config_<SLURM_JOB_ID>.yml          ← snapshot of args + SLURM env for this run
 ```

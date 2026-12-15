@@ -50,6 +50,8 @@ option_list <- list(
     make_option("--methods", type = "character", default = "ols_log", help = "Methods for DE testing and gene propagation (space-separated: ols_log, ols_pseudo, hurdle_marginal)"),
     make_option("--save_matched_cells", action = "store_true", default = FALSE, help = "Save matched cell indices"),
     make_option("--max_control_cells", type = "integer", default = 20000, help = "Max control cells for matching"),
+    make_option("--control_cells_file", type = "character", default = "",
+                help = "Optional file of cell barcodes (one per line). If given, only these cells (plus each tested gene's own treated cells) are eligible controls, e.g. non-targeting cells in a low-MOI screen. Default: every cell with any guide."),
     make_option("--n_bootstrap", type = "integer", default = 500, help = "Number of bootstrap iterations for gene propagation SE estimation"),
     make_option("--bootstrap_ncpus", type = "integer", default = 1, help = "Number of cores for bootstrap parallelization (uses fork-safe SNOW backend)"),
     make_option("--seed", type = "integer", default = 42, help = "Random seed"),
@@ -168,8 +170,8 @@ test_single_gene <- function(gene, gene_idx, obs_df, gene_perturbations, program
     # Extract perturbation indicator
     gene_perturb <- as.vector(gene_perturbations[, gene_idx])
 
-    # Filter to cells with any guide (using pre-computed mask)
-    keep_cells <- has_any_guide
+    # Eligible controls (pre-computed mask) plus this gene's own treated cells
+    keep_cells <- has_any_guide | (gene_perturb == 1)
 
     # Subset data
     obs_filtered <- obs_df[keep_cells, , drop = FALSE]
@@ -732,10 +734,20 @@ cat("\n" %R% strrep("=", 80), "\n")
 cat(sprintf("Testing %d genes using %d parallel jobs\n", length(genes_to_test), args$n_jobs))
 cat(strrep("=", 80), "\n")
 
-# Pre-compute has_any_guide mask (same for all genes, avoids redundant computation)
-cat("Pre-computing has_any_guide mask...\n")
-has_any_guide_global <- Matrix::rowSums(gene_perturbations) > 0
-cat(sprintf("  %d cells with guides, %d without\n",
+# Pre-compute the eligible-control mask (same for all genes, avoids redundant computation)
+if (args$control_cells_file != "") {
+    control_barcodes <- readLines(args$control_cells_file)
+    control_barcodes <- control_barcodes[control_barcodes != ""]
+    has_any_guide_global <- rownames(obs_df) %in% control_barcodes
+    n_missing <- sum(!(control_barcodes %in% rownames(obs_df)))
+    cat(sprintf("Control pool from %s: %d cells (%d listed barcodes not in data)\n",
+                args$control_cells_file, sum(has_any_guide_global), n_missing))
+    if (sum(has_any_guide_global) == 0) stop("No control cells from --control_cells_file match the data")
+} else {
+    cat("Pre-computing has_any_guide mask...\n")
+    has_any_guide_global <- Matrix::rowSums(gene_perturbations) > 0
+}
+cat(sprintf("  %d eligible cells, %d excluded\n",
             sum(has_any_guide_global), sum(!has_any_guide_global)))
 
 # Run tests in SERIAL mode only (parallelism disabled to avoid hangs)

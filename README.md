@@ -1,6 +1,7 @@
 # PerturbNMF Pipeline
 
 [![DOI](https://zenodo.org/badge/1219489031.svg)](https://zenodo.org/badge/latestdoi/1219489031)
+[![Docs](https://img.shields.io/badge/docs-engreitzlab.github.io%2FPerturbNMF-0d9488)](https://engreitzlab.github.io/PerturbNMF/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ```mermaid
@@ -24,6 +25,9 @@ flowchart TD
 ```
 
 ## 📖 Detailed user guide
+
+Documentation site (install, tutorials, stage reference, interactive Explorer):
+**https://engreitzlab.github.io/PerturbNMF/**
 
 Full reference doc (Google Docs):
 **https://docs.google.com/document/d/1eusT8lUCeKl1lTkQ37qd8IoRy3P1798lSVOkpPbyGMU/edit?usp=sharing**
