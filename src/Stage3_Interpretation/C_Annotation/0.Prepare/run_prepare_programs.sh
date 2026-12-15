@@ -12,6 +12,8 @@
 # regulators_sig.tsv, go_sig.tsv, string_sig.tsv (+ string_genes.json, with the STRING links among the regulators),
 # an empty literature.jsonl and plan.md.
 # STRING needs network access (about 4 calls per program); add --skip_string without it.
+# Single-cell data without perturbations: replace the --perturbation_path_base line with --no_perturbation
+# (no regulators; the interactions and regulator_context steps are closed here).
 
 set -euo pipefail
 : "${PIPELINE_ROOT:?set PIPELINE_ROOT to the PerturbNMF repo root}"

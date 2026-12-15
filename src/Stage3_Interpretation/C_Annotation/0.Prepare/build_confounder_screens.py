@@ -285,7 +285,8 @@ def screen_program(
     for family, pattern in PREFIX_FAMILIES.items():
         members = {g for g in background if pattern.search(g.upper())}
         family_hits[family] = score_gene_set_overlap(top_genes, members, background)
-    cis = sorted(set(top_genes) & screen_targets)
+    # screen_targets is None without perturbations: the cis screen is not applicable (None, not 0 overlap)
+    cis = None if screen_targets is None else sorted(set(top_genes) & screen_targets)
     screens = {
         "n_top_genes_screened": len(top_genes),
         "top_genes": top_genes,
@@ -302,7 +303,9 @@ def screen_program(
             name: score_gene_set_overlap(top_genes, s, background)
             for name, s in NAMED_SETS.items()
         },
-        "cis_targets_in_top_genes": {
+        "cis_targets_in_top_genes": None
+        if cis is None
+        else {
             "n_overlap": len(cis),
             "genes": cis[:15],
             "note": "top genes that are themselves CRISPRi targets in this screen",
@@ -486,9 +489,14 @@ def main():
         c: load_perturbation(path)
         for c, path in meta["inputs"]["perturbation_path"].items()
     }
-    screen_targets = set(
-        pd.concat(assoc_by_cond.values())["target_name"].dropna().astype(str)
+    has_perturbation = meta.get("perturbation", True) and bool(assoc_by_cond)
+    screen_targets = (
+        set(pd.concat(assoc_by_cond.values())["target_name"].dropna().astype(str))
+        if has_perturbation
+        else None
     )
+    if not has_perturbation:
+        print("[load] no perturbation: cis-target and regulator screens not applicable")
 
     condition_markers = load_condition_markers(args.condition_markers)
     condition_means = None
@@ -519,7 +527,7 @@ def main():
             background_chroms,
             n_located,
             screen_targets,
-            regulator_counts(assoc_by_cond, pid, fdr),
+            regulator_counts(assoc_by_cond, pid, fdr) if has_perturbation else None,
             condition_means[pid] if condition_means is not None else None,
             condition_markers,
             args,

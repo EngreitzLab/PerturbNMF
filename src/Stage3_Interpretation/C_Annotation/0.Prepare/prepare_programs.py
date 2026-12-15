@@ -19,6 +19,11 @@ writes <run_dir>/Programs/meta.json and, per program, <run_dir>/Programs/P<k>/:
 A program folder that already exists keeps its plan and later outputs; only the prepare outputs are rewritten
 (--overwrite) or the program is skipped. STRING needs network access (about 4 calls per program, 1 s apart);
 --skip_string writes an empty string_sig.tsv instead.
+
+Single-cell data without perturbations: pass --no_perturbation instead of --perturbation_path_base.
+regulators_sig.tsv is written empty, and the two regulator steps are closed here (an empty interactions.jsonl and a
+regulator_context.md saying the experiment has no perturbations). program.json and meta.json record
+"perturbation": false, which the agent and the synthesis steps read.
 """
 
 import argparse
@@ -108,6 +113,25 @@ def significant_go(go_df, pid, fdr):
     return out
 
 
+NO_PERTURBATION_CONTEXT = (
+    "# {pid} — regulator context\n\n"
+    "This experiment has no perturbations (single-cell data only): the program has no regulators, "
+    "so there are no regulator interactions, specificity or STRING links to report.\n"
+)
+
+
+def close_regulator_steps(d):
+    """No-perturbation run: write the empty regulator outputs and tick interactions / regulator_context."""
+    if read_plan(d).step("interactions").status != "done":
+        (d / "interactions.jsonl").write_text("")
+        mark_done(d, "interactions", by="prepare_programs.py (no perturbation)")
+    if read_plan(d).step("regulator_context").status != "done":
+        (d / "regulator_context.md").write_text(
+            NO_PERTURBATION_CONTEXT.format(pid=d.name)
+        )
+        mark_done(d, "regulator_context", by="prepare_programs.py (no perturbation)")
+
+
 def build_parser():
     p = argparse.ArgumentParser(
         description="One folder per program: tables, empty literature file and plan."
@@ -118,10 +142,16 @@ def build_parser():
         required=True,
         help="GO_term_enrichment.txt of the Stage 2 evaluation.",
     )
-    p.add_argument(
+    perturb = p.add_mutually_exclusive_group(required=True)
+    perturb.add_argument(
         "--perturbation_path_base",
-        required=True,
         help="Path base of the perturbation association files; '<base>_<COND>.txt' is read for each condition.",
+    )
+    perturb.add_argument(
+        "--no_perturbation",
+        action="store_true",
+        help="Single-cell data without perturbations: no regulators; the interactions and regulator_context "
+        "steps are closed at prepare.",
     )
     p.add_argument(
         "--run_dir",
@@ -214,9 +244,14 @@ def main():
     spectra = load_gene_spectra(prog, args.loadings_key, args.gene_name_key)
     usage = load_cell_usage(prog)
     go_df = load_GO(args.GO_path)
-    perturb_paths = perturbation_paths(args.perturbation_path_base, conditions)
+    has_perturbation = not args.no_perturbation
+    perturb_paths = (
+        perturbation_paths(args.perturbation_path_base, conditions)
+        if has_perturbation
+        else {}
+    )
     assoc = {c: load_perturbation(path) for c, path in perturb_paths.items()}
-    if args.log2fc_key not in next(iter(assoc.values())).columns:
+    if has_perturbation and args.log2fc_key not in next(iter(assoc.values())).columns:
         sys.exit(
             f"--log2fc_key {args.log2fc_key!r} is not a column of the perturbation files"
         )
@@ -333,6 +368,7 @@ def main():
                     "program_id": f"P{pid}",
                     "organism": args.species,
                     "cell_type": args.cell_type,
+                    "perturbation": has_perturbation,
                     "conditions": conditions,
                     "program_specificity": cond_stats[pid],
                     "fdr": args.fdr,
@@ -349,6 +385,8 @@ def main():
         if not (d / "plan.md").exists():
             write_plan(d, new_plan(f"P{pid}"))
         errors = mark_done(d, "prepare", by="prepare_programs.py")
+        if not has_perturbation:
+            close_regulator_steps(d)
         print(
             f"  P{pid}: regulators {len({r['regulator'] for r in regs})}, GO {len(gos)}, STRING {n_string}"
             + (f"  [prepare FAILED: {errors}]" if errors else "")
@@ -396,6 +434,7 @@ def main():
                 },
                 "organism": args.species,
                 "cell_type": args.cell_type,
+                "perturbation": has_perturbation,
                 "conditions": conditions,
                 "programs": [f"P{p}" for p in available],
             },

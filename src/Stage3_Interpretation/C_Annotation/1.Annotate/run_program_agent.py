@@ -32,6 +32,7 @@ from program_dir import list_programs, mark, read_plan  # noqa: E402
 
 AGENT_DIR = ROOT / "agent"
 DEFAULT_EXCLUDE = ("perturbseq-hypotheses-skill",)  # screen-wide, not per program
+DEFAULT_OPTIONAL = ("driver_genes",)  # optional steps done unless --do_optional none
 TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"]
 TASK = (
     "Annotate program {pid} of this PerturbNMF screen with the program-annotator-skill: work through "
@@ -285,7 +286,12 @@ async def main_async(args):
                 again = reopen_stale(folders[p])
                 if again:
                     print(f"[redo] P{p}: reopened {', '.join(again)}")
-    for p in pids if args.do_optional else ():
+    # default: do driver_genes in new work; reopen steps skipped earlier only when --do_optional is given
+    reopen_optional = args.do_optional is not None
+    args.do_optional = [
+        s for s in (args.do_optional or DEFAULT_OPTIONAL) if s != "none"
+    ]
+    for p in pids if reopen_optional and args.do_optional else ():
         if (
             p in folders
         ):  # reopen the requested optional steps (e.g. driver_genes skipped earlier)
@@ -378,9 +384,11 @@ def main():
     p.add_argument(
         "--do_optional",
         nargs="+",
-        default=[],
-        choices=["driver_genes"],
-        help="Also do these optional steps (reopened when skipped before), e.g. driver_genes for programs already annotated.",
+        default=None,
+        choices=["driver_genes", "none"],
+        help="Optional steps to do. Default: driver_genes, for programs that still have work to do. Given "
+        "explicitly, these steps are also reopened where they were skipped before (e.g. driver_genes for "
+        "programs already annotated); 'none' does no optional step.",
     )
     p.add_argument(
         "--no_sandbox",

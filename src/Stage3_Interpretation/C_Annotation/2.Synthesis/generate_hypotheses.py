@@ -63,7 +63,9 @@ def read_jsonl(path):
 
 def screen_input(meta, labels, findings, reports):
     """Prompt evidence text for the whole screen."""
-    lines = [f"# SCREEN: CRISPRi Perturb-seq in {meta.get('cell_type') or 'unknown cell type'} "
+    no_perturbation = meta.get("perturbation") is False
+    kind = "single-cell experiment without perturbations" if no_perturbation else "CRISPRi Perturb-seq"
+    lines = [f"# SCREEN: {kind} in {meta.get('cell_type') or 'unknown cell type'} "
              f"({meta.get('organism') or 'human'}), {len(labels)} programs",
              "", "## Programs (label: function)"]
     lines += [f"- {pid} {lab['program_name']}: {lab.get('function_sentence', '')}" for pid, lab in labels.items()]
@@ -75,6 +77,10 @@ def screen_input(meta, labels, findings, reports):
         support = "; ".join(f"{k}: {', '.join(v)}" for k, v in support if v)
         if support:
             lines.append(f"  {support}")
+    if no_perturbation:
+        lines += ["", "## Perturbed regulators: none (no perturbations in this experiment; leave every "
+                  "hypothesis's regulators empty and propose experiments that would test it)"]
+        return "\n".join(lines)
     lines += ["", "## Perturbed regulators: every knocked-down gene significant in at least one program "
               "(knockdown log2FC: - = activates, + = represses)"]
     for r in sorted(reports, key=lambda r: (-r["n_programs"], r["regulator"])):

@@ -32,6 +32,10 @@ and what the cells end up doing. Those layers are usually all true at once; do n
    move the program the same way can support one pathway or complex; a predicted link (text mining or co-expression
    only) cannot.
 
+Without perturbations (`program.json` `"perturbation": false`, section C says so) the program comes from
+single-cell data with no screen: rules 3, 5 and 8 do not apply, every `support_regulators` list is empty, and
+cis_target_effects is `ruled_out` with the evidence "no perturbations in this experiment" (section E).
+
 ## Task
 Step 1 - RULE OUT THE CONFOUNDERS. One entry for each of: positional, cell_cycle, technical_qc,
 essentiality_or_growth_arrest, rna_processing_or_decay, cis_target_effects, ribosome_translation_housekeeping,

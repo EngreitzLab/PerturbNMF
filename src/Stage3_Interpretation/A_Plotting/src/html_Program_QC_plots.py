@@ -168,7 +168,7 @@ def _build_go_terms(GO_path, target_program, num_term, p_value_name, term_col):
     df.index = df.index.astype(str)
     if str(target_program) not in df.index:
         return {"terms": [], "neglog10p": [], "adj_pval": []}
-    sub = df.loc[str(target_program)]
+    sub = df.loc[[str(target_program)]]
     sub = sub.set_index(term_col) if term_col in sub.columns else sub
     ps = sub[p_value_name].nsmallest(num_term)
     return {

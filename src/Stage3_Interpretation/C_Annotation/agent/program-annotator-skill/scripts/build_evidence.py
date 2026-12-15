@@ -87,11 +87,16 @@ def screen_block(cs):
             "Gene biotypes: "
             + ", ".join(f"{k} {v}" for k, v in sc["gene_biotypes"].items())
         )
-    cis = sc.get("cis_targets_in_top_genes") or {}
-    lines.append(
-        f"Cis targets (top genes that are themselves CRISPRi targets in this screen): {cis.get('n_overlap', 0)}"
-        + (f": {', '.join(cis.get('genes') or [])}" if cis.get("genes") else "")
-    )
+    cis = sc.get("cis_targets_in_top_genes", {})
+    if cis is None:
+        lines.append(
+            "Cis targets: not applicable (no perturbations in this experiment; cis_target_effects cannot occur)"
+        )
+    else:
+        lines.append(
+            f"Cis targets (top genes that are themselves CRISPRi targets in this screen): {cis.get('n_overlap', 0)}"
+            + (f": {', '.join(cis.get('genes') or [])}" if cis.get("genes") else "")
+        )
     regs = sc.get("regulators") or {}
     if regs:
         lines.append(
@@ -141,6 +146,7 @@ def handle(req):
     ]
     info = {r["gene"]: r for r in read_jsonl(d / "gene_info.jsonl")}
     regs = regulators(d)
+    no_perturbation = prog.get("perturbation") is False
 
     def gene_line(g):
         name = gene_card(info.get(g, {}))["name"]
@@ -153,7 +159,12 @@ def handle(req):
         + "\n".join(f"- {gene_line(g)}" for g in top)
         + "\nDistinctive genes (high in this program, low in others):\n"
         + "\n".join(f"- {gene_line(g)}" for g in distinct),
-        "## C. Significant perturbation regulators (log2FC of the program on knockdown)\n"
+        (
+            "## C. Significant perturbation regulators\n- none: this experiment has no perturbations "
+            "(single-cell data only), so no gene is a regulator"
+        )
+        if no_perturbation
+        else "## C. Significant perturbation regulators (log2FC of the program on knockdown)\n"
         + (
             "\n".join(
                 f"- {g}: log2FC {float(r['log2fc']):+.2f} on knockdown ({r['condition']}, adj p "
@@ -169,7 +180,7 @@ def handle(req):
         ),
     ]
     ctx = d / "regulator_context.md"
-    if ctx.exists():
+    if ctx.exists() and not no_perturbation:
         body = ctx.read_text().split("\n", 2)[-1].strip()
         parts += [s.strip() for s in re.split(r"\n(?=## )", body) if s.strip()]
     gos = read_tsv(d / "go_sig.tsv")[:n_terms]

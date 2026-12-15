@@ -291,7 +291,8 @@ def top_GO_per_program(
         )
         return ax, []
 
-    df_program = df.loc[str(Target_Program)]
+    # list indexer keeps a DataFrame even when the program has a single term
+    df_program = df.loc[[str(Target_Program)]]
 
     # rename index
     df_program.index = df_program[term_col]
@@ -1197,6 +1198,22 @@ def create_program_correlation_waterfall(
 
     # Convert to DataFrame and sort
     corr_matrix.index = corr_matrix.index.astype(str)  # convert type
+
+    # programs with no perturbation results are absent from the matrix
+    if str(Target_Program) not in corr_matrix.index:
+        print(f"Program {Target_Program} not found in correlation matrix")
+        if ax is None:
+            fig, ax = plt.subplots(figsize=figsize)
+        ax.text(
+            0.5,
+            0.5,
+            "No data to display",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
+        return ax, []
+
     gene_correlations = corr_matrix.loc[str(Target_Program)].dropna()
     corr_df = (gene_correlations).sort_values(ascending=False)
     corr_df = corr_df.drop(
